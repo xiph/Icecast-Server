@@ -17,6 +17,7 @@
 #include "acl.h"
 #include "admin.h"
 #include "util.h"
+#include "common/thread/thread.h"
 
 #include <stdio.h>
 
@@ -24,7 +25,8 @@
 
 /* define internal structure */
 struct acl_tag {
-    /* reference counter */
+    /* reference counter, protected by lock */
+    mutex_t lock;
     size_t refcount;
 
     /* name, may be NULL if name was given in config */
@@ -105,6 +107,7 @@ acl_t *acl_new(void)
     if (!ret)
         return NULL;
 
+    thread_mutex_create(&ret->lock);
     ret->refcount = 1;
 
     acl_set_method_str(ret, ACL_POLICY_DENY, "*");
@@ -225,17 +228,26 @@ void acl_addref(acl_t * acl)
     if (!acl)
         return;
 
+    thread_mutex_lock(&acl->lock);
     acl->refcount++;
+    thread_mutex_unlock(&acl->lock);
 }
 
 void acl_release(acl_t * acl)
 {
+    size_t refcount;
+
     if (!acl)
         return;
 
-    acl->refcount--;
-    if (acl->refcount)
+    thread_mutex_lock(&acl->lock);
+    refcount = --acl->refcount;
+    thread_mutex_unlock(&acl->lock);
+
+    if (refcount)
         return;
+
+    thread_mutex_destroy(&acl->lock);
 
     config_clear_http_header(acl->http_headers);
 
